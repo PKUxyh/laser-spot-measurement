@@ -398,6 +398,33 @@ def calculate_integral_ratio(data, x_radius, y_radius, center, orientation, regi
     ratio = selected_integral / total_integral
     return ratio
 
+def calculate_encircled_energy(data, center, pixel_width_microns):
+    """Return radii in μm and percentages of the full, preprocessed CCD image."""
+    rows, columns = data.shape
+    x_center, y_center = center
+    x_squared = (np.arange(columns) - x_center)**2
+    y_squared = (np.arange(rows) - y_center)**2
+    distance_squared = y_squared[:, None] + x_squared
+    furthest_squared = distance_squared.max()
+    max_radius = np.sqrt(furthest_squared)
+
+    # Sample at quarter-pixel spacing or finer, capped for large frames.
+    intervals = min(4096, int(np.ceil(4 * max_radius)))
+    radii = np.linspace(0, max_radius, intervals + 1)
+    radius_squared = radii**2
+    radius_squared[-1] = furthest_squared
+
+    # A pixel enters the cumulative sum at the first radius that contains its center.
+    first_included = np.searchsorted(radius_squared, distance_squared.ravel())
+    added_counts = np.bincount(first_included, weights=data.ravel(),
+                               minlength=radii.size)
+    cumulative_counts = np.cumsum(added_counts)
+    full_frame_counts = cumulative_counts[-1]
+    if not np.isfinite(full_frame_counts) or full_frame_counts <= 0:
+        raise ValueError('Encircled energy requires positive, finite CCD counts.')
+    return radii * pixel_width_microns, (cumulative_counts / full_frame_counts) * 100
+
+
 def scan_region_total(data, x_radius, y_radius, center, orientation):
     ratios = []
     region_totals = np.arange(1, 10, 0.5)

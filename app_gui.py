@@ -282,6 +282,18 @@ def create_a0_axis_profile_figure(cuts, major_radius, minor_radius,
     return fig
 
 
+def create_encircled_energy_figure(curve):
+    radii, energy_percent = curve
+    fig, ax = single_column_figure()
+    ax.plot(radii, energy_percent, color=ACCENT, linewidth=1.2)
+    ax.set_xlim(left=0)
+    ax.set_ylim(0, 102)
+    ax.set_yticks([0, 25, 50, 75, 100])
+    ax.set_xlabel(r'Radius $r$ (μm)')
+    ax.set_ylabel('Encircled energy (%)')
+    return fig
+
+
 def apply_analysis_parameters(params):
     pixel_width = params['PIXEL_WIDTH_MICRONS']
     analysis.PIXEL_WIDTH_MICRONS = pixel_width
@@ -330,6 +342,8 @@ def analyze_spot_file(file_path, params, include_profiles=False):
             data, center, params['PIXEL_WIDTH_MICRONS'], a0)
         result['a0_axis_cuts'] = calculate_a0_axis_cuts(
             data, center, orientation, params['PIXEL_WIDTH_MICRONS'], a0)
+        result['encircled_energy'] = analysis.calculate_encircled_energy(
+            data, center, result['pixel_width'])
     return result
 
 
@@ -498,7 +512,7 @@ def add_plot(parent, title, figure, row, column):
 
 class FocusAnalysisApp:
     PLOT_EXPORT_NAMES = ('ellipse_full', 'ellipse_detail',
-                         'a0_xy_profiles', 'a0_axis_profiles')
+                         'a0_xy_profiles', 'a0_axis_profiles', 'encircled_energy')
     BATCH_PLOT_EXPORT_NAMES = ('a0_by_shot', 'waists_by_shot',
                                'pointing_jitter', 'average_spot')
     SINGLE_METRICS = (
@@ -649,9 +663,11 @@ class FocusAnalysisApp:
         self._show_empty_state(chart_area)
         self._build_readout(body)
 
-    def _resize_plot_area(self, event):
-        self.plot_scroll.itemconfigure(self.plot_window, width=event.width,
-                                       height=max(event.height, 700))
+    def _resize_plot_area(self, event=None):
+        row_count = max(2, self.display_frame.grid_size()[1])
+        self.plot_scroll.itemconfigure(
+            self.plot_window, width=self.plot_scroll.winfo_width(),
+            height=max(self.plot_scroll.winfo_height(), 350 * row_count))
         self._update_scrollregion()
 
     def _update_scrollregion(self, event=None):
@@ -1059,6 +1075,8 @@ class FocusAnalysisApp:
         self._render_next(result, 0)
 
     def _render_next(self, result, index):
+        is_batch = result['mode'] == 'batch'
+        export_names = self.BATCH_PLOT_EXPORT_NAMES if is_batch else self.PLOT_EXPORT_NAMES
         if index == 0:
             self.selected_plot = None
             if self.empty_state.winfo_exists():
@@ -1066,12 +1084,16 @@ class FocusAnalysisApp:
             self.plot_scrollbar.grid()
             for widget in self.display_frame.winfo_children():
                 widget.destroy()
-        if index == 4:
+            show_third_row = len(export_names) > 4
+            self.display_frame.rowconfigure(2, weight=int(show_third_row),
+                                            uniform='plots' if show_third_row else '')
+            self._resize_plot_area()
+        if index == len(export_names):
             self._finish_analysis(result=result)
             return
 
         try:
-            if result['mode'] == 'batch':
+            if is_batch:
                 if index == 0:
                     title = 'a₀ · shot series'
                     figure = create_batch_a0_figure(
@@ -1091,7 +1113,6 @@ class FocusAnalysisApp:
                         result['mean_data'], result['mean_center_pixel'],
                         result['pixel_width'])
                 source_path = result['source_path']
-                export_name = self.BATCH_PLOT_EXPORT_NAMES[index]
             else:
                 data = result['data']
                 x_radius, y_radius, center, orientation, _, major_radius, minor_radius = result['radii']
@@ -1111,16 +1132,18 @@ class FocusAnalysisApp:
                     title = 'a₀ profiles · x / y cuts'
                     figure = create_a0_profile_figure(
                         result['a0_cuts'], x_radius, y_radius, pixel_width)
-                else:
+                elif index == 3:
                     title = 'a₀ profiles · major / minor cuts'
                     figure = create_a0_axis_profile_figure(
                         result['a0_axis_cuts'], major_radius, minor_radius,
                         pixel_width)
+                else:
+                    title = 'Encircled energy · full CCD frame'
+                    figure = create_encircled_energy_figure(result['encircled_energy'])
                 source_path = result['file_path']
-                export_name = self.PLOT_EXPORT_NAMES[index]
             panel = add_plot(self.display_frame, title, figure,
                              index // 2, index % 2)
-            self._register_plot(panel, figure, source_path, export_name)
+            self._register_plot(panel, figure, source_path, export_names[index])
         except Exception as exc:
             self._finish_analysis(error=exc)
             return
